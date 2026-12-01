@@ -6,6 +6,8 @@ extern "C" {
 #include "rpf.h"
 }
 
+#include "arg.h"
+
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -36,6 +38,7 @@ struct nested {
 };
 
 static RpfKeys *keys;
+char *argv0;
 static const char *gtaexe;	/* -g<path>: the only GTA5.exe to use */
 static const char *keynote;	/* the reason that the last fetch failed */
 static bool cached;		/* keys came from the cache folder or a fetch */
@@ -65,6 +68,17 @@ usage(void)
 "  -r               go into nested .rpf archives (l, t, e, x)\n"
 "  -t<open|aes|ng>  encryption of the new archive (a, d, fix)\n"
 "  --               stop the parse of switches\n", stderr);
+}
+
+/* Return the value of a switch, or stop when it is missing. */
+static const char *
+argval(const char *s)
+{
+	if (s == NULL) {
+		usage();
+		exit(2);
+	}
+	return s;
 }
 
 static int
@@ -824,44 +838,56 @@ int
 main(int argc, char **argv)
 {
 	const char *keydir = NULL;
+	const char *cmd;
 	char cache[PATH_LEN];
-	char **pos;
-	int npos = 0, switches = 1, err, i, ret;
+	int err, ret;
 	bool fix;
 
-	pos = (char **)malloc(argc * sizeof *pos);
-	if (pos == NULL)
-		return fail("unrage", RPF_ENOMEM);
-	for (i = 1; i < argc; i++) {
-		char *s = argv[i];
+	if (argc < 2) {
+		usage();
+		return 2;
+	}
+	cmd = argv[1];
+	argv++;
+	argc--;
+	ARGBEGIN {
+	case 'o':
+		outdir = argval(ARGF());
+		break;
+	case 'k':
+		keydir = argval(ARGF());
+		break;
+	case 'g':
+		gtaexe = argval(ARGF());
+		break;
+	case 'r':
+		recurse = 1;
+		break;
+	case 't': {
+		const char *v = argval(ARGF());
 
-		if (!switches || s[0] != '-' || s[1] == '\0') {
-			pos[npos++] = s;
-		} else if (strcmp(s, "--") == 0) {
-			switches = 0;
-		} else if (s[1] == 'o' && s[2] != '\0') {
-			outdir = s + 2;
-		} else if (s[1] == 'k' && s[2] != '\0') {
-			keydir = s + 2;
-		} else if (s[1] == 'g' && s[2] != '\0') {
-			gtaexe = s + 2;
-		} else if (strcmp(s, "-r") == 0) {
-			recurse = 1;
-		} else if (ieqn(s, "-topen", 7)) {
+		if (ieqn(v, "open", 5))
 			encryption = RPF_ENC_OPEN;
-		} else if (ieqn(s, "-taes", 6)) {
+		else if (ieqn(v, "aes", 4))
 			encryption = RPF_ENC_AES;
-		} else if (ieqn(s, "-tng", 5)) {
+		else if (ieqn(v, "ng", 3))
 			encryption = RPF_ENC_NG;
-		} else {
-			fprintf(stderr, "unrage: unknown switch %s\n", s);
+		else {
+			fprintf(stderr, "unrage: unknown encryption %s\n", v);
 			usage();
 			return 2;
 		}
+		break;
 	}
-	fix = npos > 0 && strcmp(pos[0], "fix") == 0;
+	default:
+		fprintf(stderr, "unrage: unknown switch -%c\n", ARGC());
+		usage();
+		return 2;
+	} ARGEND
+
+	fix = strcmp(cmd, "fix") == 0;
 	/* fix takes the archive only. */
-	if (npos < 2 || (!fix && strlen(pos[0]) != 1) || (fix && npos != 2)) {
+	if (argc < 1 || (!fix && strlen(cmd) != 1) || (fix && argc != 1)) {
 		usage();
 		return 2;
 	}
@@ -878,26 +904,25 @@ main(int argc, char **argv)
 		cached = true;
 	} else {
 		/* A failed fetch is not fatal. OPEN archives need no keys. */
-		fetch_keys(pos[1]);
+		fetch_keys(argv[0]);
 	}
 
 	if (fix) {
-		ret = cmd_fix(pos[1]);
+		ret = cmd_fix(argv[0]);
 	} else {
-		switch (pos[0][0]) {
-		case 'l': ret = cmd_list(pos[1], CMD_LIST); break;
-		case 't': ret = cmd_list(pos[1], CMD_TEST); break;
-		case 'e': ret = cmd_extract(pos[1], pos + 2, npos - 2, 1); break;
-		case 'x': ret = cmd_extract(pos[1], pos + 2, npos - 2, 0); break;
-		case 'a': ret = cmd_modify(pos[1], pos + 2, npos - 2, 0); break;
-		case 'd': ret = cmd_modify(pos[1], pos + 2, npos - 2, 1); break;
+		switch (cmd[0]) {
+		case 'l': ret = cmd_list(argv[0], CMD_LIST); break;
+		case 't': ret = cmd_list(argv[0], CMD_TEST); break;
+		case 'e': ret = cmd_extract(argv[0], argv + 1, argc - 1, 1); break;
+		case 'x': ret = cmd_extract(argv[0], argv + 1, argc - 1, 0); break;
+		case 'a': ret = cmd_modify(argv[0], argv + 1, argc - 1, 0); break;
+		case 'd': ret = cmd_modify(argv[0], argv + 1, argc - 1, 1); break;
 		default:
-			fprintf(stderr, "unrage: unknown command %s\n", pos[0]);
+			fprintf(stderr, "unrage: unknown command %s\n", cmd);
 			usage();
 			ret = 2;
 		}
 	}
 	rpf_keys_free(keys);
-	free(pos);
 	return ret;
 }
